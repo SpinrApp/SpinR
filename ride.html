@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spinr · Live Ride</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23fc4c02'/%3E%3Cpath d='M16 6a10 10 0 1 1-9 6' fill='none' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="claude:search" content="A live indoor cycling screen for smart trainers. Connects over Bluetooth to a Wahoo KICKR or any FTMS trainer and an optional heart rate strap, shows live power, cadence, heart rate and power zone, runs ERG-mode workouts like Zone 2 or sweet spot intervals, and saves the ride as a .fit file. Like a simple Zwift without the virtual world.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--mut:#6b6b73;--card:#f3f3f6;--bd:#dcdce2;--acc:#fc4c02;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121214;--fg:#f0f0f3;--mut:#9a9aa5;--card:#1d1d21;--bd:#33333a}}
+:root[data-theme="dark"]{--bg:#121214;--fg:#f0f0f3;--mut:#9a9aa5;--card:#1d1d21;--bd:#33333a}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px;max-width:900px;margin-inline:auto}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mut);font-size:14px;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button,select,input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:10px;padding:10px 14px}
+button{cursor:pointer}button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+input[type=number]{width:90px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+.tile{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;text-align:center}
+.tile b{display:block;font-size:44px;line-height:1.1;font-variant-numeric:tabular-nums}.tile span{color:var(--mut);font-size:13px}
+.tile.big b{font-size:64px}
+svg{width:100%;height:auto;display:block}
+.st{font-size:13px;color:var(--mut)}
+.err{color:#e5484d;font-size:14px}
+</style>
+</head>
+<body>
+<h1><a href="index.html" style="color:var(--acc);text-decoration:none">Spinr</a> · Live Ride</h1>
+<p class="sub">Connect your trainer, pick a workout and ride. Works in Chrome on a Mac, Windows, Chromebook or Android device.</p>
+<div id="err" class="err"></div>
+
+<div class="card">
+  <div class="row">
+    <button id="bT" class="pri">Connect trainer</button>
+    <button id="bH">Connect heart rate strap</button>
+    <label>FTP <input id="ftp" type="number" min="50" max="600" value="200"> W</label>
+    <label>Rider + bike <input id="kg" type="number" min="30" max="200" value="80"> kg</label>
+  </div>
+  <p class="st" id="stT" style="margin:10px 0 0">Trainer: not connected</p>
+  <p class="st" id="stH" style="margin:2px 0 0">Heart rate strap: not connected</p>
+</div>
+
+<div class="card">
+  <div class="row"><select id="wk"></select><select id="rt"></select><button id="bG">Import GPX</button><input id="gf" type="file" accept=".gpx" hidden>
+    <button id="bm">−5%</button><span id="bias" class="st">0%</span><button id="bp">+5%</button></div>
+  <svg id="prof" viewBox="0 0 600 70" style="margin-top:10px"></svg>
+  <p id="blk" class="st" style="margin:6px 0 0"></p>
+</div>
+
+<canvas id="scene" width="600" height="200" style="display:none;width:100%;border-radius:12px;margin-bottom:12px"></canvas>
+<div class="tiles">
+  <div class="tile big"><b id="vP">--</b><span>Power (W)</span></div>
+  <div class="tile big"><b id="vT">--</b><span>Target (W)</span></div>
+  <div class="tile"><b id="vC">--</b><span>Cadence (rpm)</span></div>
+  <div class="tile"><b id="vH">--</b><span>Heart rate (bpm)</span></div>
+  <div class="tile"><b id="vZ">--</b><span id="vZn">Zone</span></div>
+  <div class="tile"><b id="vE">0:00</b><span>Elapsed</span></div>
+  <div class="tile"><b id="vS">--</b><span>Speed (km/h)</span></div>
+  <div class="tile"><b id="vG">--</b><span>Gradient</span></div>
+  <div class="tile"><b id="vD">0.00</b><span>Distance (km)</span></div>
+</div>
+
+<div class="row" style="margin-bottom:12px">
+  <button id="bS" class="pri">Start</button>
+  <button id="bF" disabled>Finish</button>
+</div>
+
+<div id="res" class="card" style="display:none"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="cloud.js"></script>
+<script>
+const ZB=[.55,.75,.9,1.05,1.2,1.5],ZC=["#9aa0a6","#3b82f6","#22c55e","#eab308","#f97316","#ef4444","#a855f7"];
+const rep=(n,a)=>Array.from({length:n}).flatMap(()=>a);
+const WK={
+  "Free ride (no targets)":[],
+  "Zone 2 endurance (60 min)":[[5,50],[50,65],[5,50]],
+  "Sweet spot (60 min)":[[10,55],...rep(3,[[10,90],[5,55]]),[5,50]],
+  "VO2 intervals (45 min)":[[10,55],...rep(5,[[3,115],[3,55]]),[5,50]]
+};
+const $=id=>document.getElementById(id);
+let RT=null,pos=0,gain=0,lastG=null,ftp=200,bias=0,segs=[],total=0,cur=-2,st="idle",t=0,t0=0,P=0,C=0,TH=0,SH=0,spd=0,dist=0,rec=[],timer=null,cp=null,q=Promise.resolve(),dl=null,wl=null;
+
+$("ftp").value=ftp;
+const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")};
+const hr=()=>SH||TH;
+const zone=w=>{const f=w/ftp;let z=0;while(z<6&&f>=ZB[z])z++;return z};
+
+Object.keys(WK).forEach(k=>{const o=document.createElement("option");o.textContent=k;$("wk").appendChild(o)});
+/* Virtual routes: [segment length in metres, gradient in %] */
+const RTS={
+  "No route (use workout)":null,
+  "Flat river ride (15 km)":[[3000,0],[500,1],[1500,0],[500,-1],[3000,0],[1000,1.5],[1000,-1.5],[3000,0],[1500,0]],
+  "Rolling hills (11 km)":[[1000,0],[1500,3],[1000,-2],[1500,5],[1000,-4],[1500,2],[1500,-3],[1000,4],[1000,-2]],
+  "Alpine climb (8 km)":[[1000,4],[1000,6],[1000,7],[1000,8],[1000,6],[1000,9],[1000,7],[1000,5]]
+};
+Object.keys(RTS).forEach(k=>{const o=document.createElement("option");o.textContent=k;$("rt").appendChild(o)});
+const rlen=()=>RT?RT.reduce((a,s)=>a+s.d,0):0;
+function gradeAt(p){let a=0;for(const s of RT){a+=s.d;if(p<a)return s.g}return 0}
+function speedFor(w,g){
+  const m=+$("kg").value||80,th=Math.atan(g/100),pw=w*0.975;
+  const f=v=>v*(m*9.81*(Math.sin(th)+0.004*Math.cos(th))+0.5*1.226*0.4*v*v);
+  let lo=0,hi=18;for(let i=0;i<30;i++){const mid=(lo+hi)/2;if(f(mid)<pw)lo=mid;else hi=mid}
+  return lo;
+}
+function simGrade(g){if(cp){const v=Math.round(Math.max(-20,Math.min(20,g))*100);send([0x11,0,0,v&255,(v>>8)&255,40,51])}}
+function loadWk(){
+  const r=RTS[$("rt").value];RT=r?r.map(s=>({d:s[0],g:s[1]})):null;
+  segs=RT?[]:WK[$("wk").value].map(s=>({d:s[0]*60,p:s[1]}));total=segs.reduce((a,s)=>a+s.d,0);cur=-2;pos=0;gain=0;buildEl();$("scene").style.display=RT?"block":"none";drawProf();draw();
+}
+function segAt(x){let a=0;for(let i=0;i<segs.length;i++){a+=segs[i].d;if(x<a)return i}return -1}
+function target(){if(cur<0||!segs[cur])return 0;return Math.round(ftp*segs[cur].p/100*(1+bias/100))}
+function drawProf(){
+  const el=$("prof");
+  if(RT){
+    const L=rlen();let x=0,e=0;const pts=[[0,0]];
+    RT.forEach(s=>{x+=s.d;e+=s.d*s.g/100;pts.push([x,e])});
+    const lo=Math.min(...pts.map(q=>q[1])),hi=Math.max(...pts.map(q=>q[1])),sp=Math.max(hi-lo,20);
+    const d=pts.map(q=>(q[0]/L*600).toFixed(1)+","+(62-(q[1]-lo)/sp*54).toFixed(1)).join(" ");
+    el.innerHTML=`<polygon points="0,70 ${d} 600,70" fill="var(--acc)" opacity=".35"/><polyline points="${d}" fill="none" stroke="var(--acc)" stroke-width="2"/><line id="pm" x1="0" x2="0" y1="0" y2="70" stroke="var(--fg)" stroke-width="2"/>`;
+    return;
+  }
+  if(!segs.length){el.innerHTML="";return}
+  let x=0,h="";
+  segs.forEach(s=>{const w=s.d/total*600,ht=Math.min(66,s.p/130*66);h+=`<rect x="${x}" y="${70-ht}" width="${Math.max(w-1,1)}" height="${ht}" rx="2" fill="${ZC[zone(ftp*s.p/100)]}"/>`;x+=w});
+  h+=`<line id="pm" x1="${t/total*600}" x2="${t/total*600}" y1="0" y2="70" stroke="var(--fg)" stroke-width="2"/>`;
+  el.innerHTML=h;
+}
+function draw(){
+  $("vP").textContent=P||(st==="idle"?"--":0);
+  const tg=target();$("vT").textContent=tg||"--";
+  $("vC").textContent=C||"--";$("vH").textContent=hr()||"--";
+  const z=zone(P);$("vZ").textContent="Z"+(z+1);$("vZ").style.color=ZC[z];
+  $("vE").textContent=fmt(t);$("vS").textContent=spd?(spd*3.6).toFixed(1):"--";$("vG").textContent=RT?gradeAt(pos).toFixed(1)+"%":"--";$("vD").textContent=((RT?pos:dist)/1000).toFixed(2);$("bias").textContent=(bias>0?"+":"")+bias+"%";
+  const pm=$("pm"),fr=RT?pos/rlen():(total?t/total:0);if(pm){const x=Math.min(fr,1)*600;pm.setAttribute("x1",x);pm.setAttribute("x2",x)}
+  if(segs.length&&cur>=0&&segs[cur]){let end=0;for(let i=0;i<=cur;i++)end+=segs[i].d;$("blk").textContent=`Block ${cur+1} of ${segs.length}: ${segs[cur].p}% FTP, ${fmt(end-t)} left`}
+  else $("blk").textContent=RT?`Route: ${(pos/1000).toFixed(1)} of ${(rlen()/1000).toFixed(1)} km · climbed ${Math.round(gain)} m`:segs.length?"Press Start to begin.":"";
+}
+
+/* Bluetooth */
+function noBT(){if(!navigator.bluetooth){$("err").textContent="Web Bluetooth isn’t available in this browser. Use Chrome on a Mac, Windows, Chromebook or Android device.";return true}$("err").textContent="";return false}
+function send(bytes){if(!cp)return;q=q.then(()=>cp.writeValue(Uint8Array.from(bytes))).catch(()=>{})}
+function onBike(e){
+  const v=e.target.value,f=v.getUint16(0,true);let o=2;
+  if(!(f&1)){spd=v.getUint16(o,true)/360;o+=2}
+  if(f&2)o+=2;
+  if(f&4){C=Math.round(v.getUint16(o,true)/2);o+=2}
+  if(f&8)o+=2;if(f&16)o+=3;if(f&32)o+=2;
+  if(f&64){P=Math.max(0,v.getInt16(o,true));o+=2}
+  if(f&128)o+=2;if(f&256)o+=5;
+  if(f&512){TH=v.getUint8(o);o+=1}
+  draw();
+}
+$("bT").onclick=async()=>{
+  if(noBT())return;
+  try{
+    const d=await navigator.bluetooth.requestDevice({filters:[{services:[0x1826]}]});
+    $("stT").textContent="Trainer: connecting…";
+    const s=await d.gatt.connect(),svc=await s.getPrimaryService(0x1826);
+    const ch=await svc.getCharacteristic(0x2ad2);ch.addEventListener("characteristicvaluechanged",onBike);await ch.startNotifications();
+    try{cp=await svc.getCharacteristic(0x2ad9);try{await cp.startNotifications()}catch(e){}}catch(e){cp=null}
+    d.addEventListener("gattserverdisconnected",()=>{$("stT").textContent="Trainer: disconnected";cp=null;P=0;C=0;draw()});
+    $("stT").textContent="Trainer: connected ("+(d.name||"FTMS trainer")+")"+(cp?"":", no resistance control");
+  }catch(e){$("stT").textContent="Trainer: not connected";$("err").textContent="Couldn’t connect to the trainer: "+(e.message||e)}
+};
+$("bH").onclick=async()=>{
+  if(noBT())return;
+  try{
+    const d=await navigator.bluetooth.requestDevice({filters:[{services:[0x180d]}]});
+    const s=await d.gatt.connect(),svc=await s.getPrimaryService(0x180d),ch=await svc.getCharacteristic(0x2a37);
+    ch.addEventListener("characteristicvaluechanged",e=>{const v=e.target.value;SH=v.getUint8(0)&1?v.getUint16(1,true):v.getUint8(1);draw()});
+    await ch.startNotifications();
+    d.addEventListener("gattserverdisconnected",()=>{$("stH").textContent="Heart rate strap: disconnected";SH=0;draw()});
+    $("stH").textContent="Heart rate strap: connected ("+(d.name||"HR")+")";
+  }catch(e){$("err").textContent="Couldn’t connect to the heart rate strap: "+(e.message||e)}
+};
+
+/* Ride control */
+function applyTarget(){const w=target();if(cp&&w>0)send([5,w&255,(w>>8)&255])}
+function tick(){
+  if(st!=="run")return;
+  t++;
+  if(segs.length){const i=segAt(t);if(i!==cur){cur=i;if(i<0){finish();return}}applyTarget()}
+  if(RT){const g=gradeAt(pos);spd=speedFor(P,g);pos+=spd;lastTk=performance.now();if(g>0)gain+=spd*g/100;if(g!==lastG){lastG=g;simGrade(g)}if(pos>=rlen()){rec.push({t:t0+t,p:P,c:C,h:hr(),d:dist});finish();return}}
+  rec.push({t:t0+t,p:P,c:C,h:hr(),d:dist});dist+=spd;
+  draw();
+  if(total&&t>=total)finish();
+}
+$("bS").onclick=async()=>{
+  if(st==="idle"||st==="done"){
+    t=0;dist=0;pos=0;gain=0;lastG=null;rec=[];t0=Math.floor(Date.now()/1000);cur=segs.length?0:-2;$("res").style.display="none";
+    if(cp&&(segs.length||RT)){send([0]);send([7])}
+    try{wl=await navigator.wakeLock.request("screen")}catch(e){}
+    st="run";timer=setInterval(tick,1000);$("bF").disabled=false;$("bS").textContent="Pause";applyTarget();
+  }else if(st==="run"){st="pause";$("bS").textContent="Resume"}
+  else{st="run";$("bS").textContent="Pause"}
+  draw();
+};
+$("bF").onclick=()=>finish();
+$("bm").onclick=()=>{bias-=5;applyTarget();draw()};
+$("bp").onclick=()=>{bias+=5;applyTarget();draw()};
+$("wk").onchange=()=>{$("rt").selectedIndex=0;if(st==="idle"||st==="done")loadWk()};
+$("rt").onchange=()=>{if(st==="idle"||st==="done")loadWk()};
+$("ftp").oninput=e=>{ftp=Math.max(50,+e.target.value||200);Cloud.setSettings({ftp,weight:+$("kg").value}).catch(()=>{});drawProf();draw()};
+
+function finish(){
+  if(st==="idle"||st==="done")return;
+  st="done";clearInterval(timer);if(cp){send([8,1])}
+  try{wl&&wl.release()}catch(e){}
+  $("bS").textContent="Start new ride";$("bF").disabled=true;
+  const r=$("res");r.style.display="block";
+  if(rec.length<30){r.innerHTML="<b>Ride too short to save.</b>";return}
+  const ps=rec.map(x=>x.p),avg=Math.round(ps.reduce((a,b)=>a+b,0)/ps.length);
+  r.innerHTML=`<b>Ride complete</b><p class="sub">${fmt(rec.length)} · average ${avg} W · max ${Math.max(...ps)} W · ${(dist/1000).toFixed(1)} km</p><button class="pri" id="bSv">Save .fit file</button><p class="st" id="svm" style="margin:8px 0 0">Then drop the file into the Ride Analyzer to see your zones and power curve.</p>`;
+  const hh=rec.filter(x=>x.h),cc=rec.filter(x=>x.c);
+  Cloud.saveRide({name:"Ride "+new Date(t0*1000).toLocaleDateString(),t0,p:ps,hr:hh.length?Math.round(hh.reduce((a,x)=>a+x.h,0)/hh.length):0,cad:cc.length?Math.round(cc.reduce((a,x)=>a+x.c,0)/cc.length):0,km:Math.round(dist/10)/100})
+    .then(()=>{$("svm").textContent="Saved to your account. Open the Analyzer to see it."}).catch(()=>{$("svm").textContent="Couldn’t save to your account. You can still download the file."});
+  $("bSv").onclick=async()=>{
+    const fn="ride-"+new Date(t0*1000).toISOString().slice(0,10)+".fit",data=buildFit(rec);
+    if(dl){try{await dl.save({filename:fn,data})}catch(e){$("svm").textContent="The file wasn’t saved."}return}
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data]));a.download=fn;document.body.appendChild(a);a.click();a.remove();
+  };
+}
+
+/* Minimal FIT file writer: file_id plus 1 Hz record messages */
+const CT=[0,0xCC01,0xD801,0x1400,0xF001,0x3C00,0x2800,0xE401,0xA001,0x6C00,0x7800,0xB401,0x5000,0x9C01,0x8801,0x4400];
+function crc(b,c=0){for(const x of b){let k=CT[c&15];c=(c>>4)&0xFFF;c=c^k^CT[x&15];k=CT[c&15];c=(c>>4)&0xFFF;c=c^k^CT[(x>>4)&15]}return c}
+function buildFit(rs){
+  const b=[],u8=v=>b.push(v&255),u16=v=>{u8(v);u8(v>>8)},u32=v=>{u16(v);u16(v>>>16)},E=631065600;
+  u8(0x40);u8(0);u8(0);u16(0);u8(5);[[0,1,0],[1,2,0x84],[2,2,0x84],[3,4,0x8C],[4,4,0x86]].forEach(f=>f.forEach(u8));
+  u8(0);u8(4);u16(255);u16(1);u32(1);u32(rs[0].t-E);
+  u8(0x41);u8(0);u8(0);u16(20);u8(5);[[253,4,0x86],[3,1,2],[4,1,2],[7,2,0x84],[5,4,0x86]].forEach(f=>f.forEach(u8));
+  for(const r of rs){u8(1);u32(r.t-E);u8(Math.min(r.h,254));u8(Math.min(r.c,254));u16(r.p);u32(Math.round(r.d*100))}
+  const h=[14,0x20,0x54,0x08,b.length&255,(b.length>>8)&255,(b.length>>16)&255,(b.length>>>24)&255,46,70,73,84];
+  const hc=crc(h),all=[...h,hc&255,hc>>8,...b],fc=crc(all);
+  return Uint8Array.from([...all,fc&255,fc>>8]);
+}
+
+/* Side-view road scene */
+let EL=[[0,0]],lastTk=performance.now();
+function buildEl(){EL=[[0,0]];if(!RT)return;let x=0,e=0;RT.forEach(s=>{x+=s.d;e+=s.d*s.g/100;EL.push([x,e])})}
+function elevAt(p){if(p<=0)return 0;let i=1;while(i<EL.length-1&&EL[i][0]<p)i++;const a=EL[i-1],b=EL[i];return a[1]+(b[1]-a[1])*Math.min(1,(p-a[0])/(b[0]-a[0]||1))}
+function drawScene(p){
+  const c=$("scene").getContext("2d"),W=600,H=200,RX=170,RY=140,hs=1.5,vs=3.5;
+  const dk=matchMedia("(prefers-color-scheme: dark)").matches;
+  const sky=c.createLinearGradient(0,0,0,H);sky.addColorStop(0,dk?"#16213a":"#7ec8f5");sky.addColorStop(1,dk?"#2a3a5a":"#d8f0ff");
+  c.fillStyle=sky;c.fillRect(0,0,W,H);
+  c.fillStyle=dk?"#33466a":"#fff";
+  for(let i=0;i<4;i++){const cx=((i*230-p*0.3)%920+920)%920-160;c.beginPath();c.ellipse(cx,28+(i*13)%30,34,10,0,0,6.3);c.fill()}
+  c.fillStyle=dk?"#26364f":"#a8c8a0";c.beginPath();c.moveTo(0,H);
+  for(let x=0;x<=W;x+=10){const q=x+p*0.15;c.lineTo(x,125-30*Math.sin(q/70)-15*Math.sin(q/23))}
+  c.lineTo(W,H);c.fill();
+  const e0=elevAt(p),gy=x=>RY+12-(elevAt(p+(x-RX)/hs)-e0)*vs;
+  c.beginPath();c.moveTo(0,H);for(let x=0;x<=W;x+=6)c.lineTo(x,gy(x));c.lineTo(W,H);c.closePath();
+  c.fillStyle=dk?"#2e4a2e":"#5a9e4b";c.fill();
+  c.beginPath();for(let x=0;x<=W;x+=6){x?c.lineTo(x,gy(x)+2):c.moveTo(x,gy(x)+2)}
+  c.strokeStyle=dk?"#555":"#6b6b6b";c.lineWidth=7;c.stroke();
+  for(let m=Math.floor((p-RX/hs)/40)*40;m<p+(W-RX)/hs+40;m+=40){
+    if(m<0||m>rlen()||(m/40)%3===0)continue;
+    const x=RX+(m-p)*hs,y=gy(x)-4;
+    c.fillStyle="#6b4a2b";c.fillRect(x-2,y-10,4,12);
+    c.fillStyle=dk?"#1f5a2a":"#2f8f3f";c.beginPath();c.moveTo(x-11,y-8);c.lineTo(x,y-34);c.lineTo(x+11,y-8);c.fill();
+  }
+  const fx=RX+(rlen()-p)*hs;
+  if(fx>-10&&fx<W+10){const y=gy(fx);c.fillStyle="#ddd";c.fillRect(fx,y-40,3,40);c.fillStyle="#e5484d";c.fillRect(fx+3,y-40,22,12)}
+  const de=elevAt(p+8)-elevAt(Math.max(0,p-8)),ang=Math.atan2(-de*vs,16*hs);
+  c.save();c.translate(RX,RY+2);c.rotate(ang);
+  c.strokeStyle="#222";c.lineWidth=2.5;const rot=p/0.34;
+  for(const wx of[-17,17]){c.beginPath();c.arc(wx,0,10,0,6.3);c.stroke();
+    c.lineWidth=1;c.beginPath();for(let k=0;k<3;k++){const a=rot+k*1.047;c.moveTo(wx+10*Math.cos(a),10*Math.sin(a));c.lineTo(wx-10*Math.cos(a),-10*Math.sin(a))}c.stroke();c.lineWidth=2.5}
+  c.beginPath();c.moveTo(-17,0);c.lineTo(-2,0);c.lineTo(-7,-19);c.lineTo(11,-19);c.lineTo(17,0);c.moveTo(-2,0);c.lineTo(11,-19);c.stroke();
+  const cr=p*0.9,fxp=-2+6*Math.cos(cr),fyp=6*Math.sin(cr);
+  c.strokeStyle="#fc4c02";c.lineWidth=5;c.beginPath();c.moveTo(-7,-19);c.lineTo(7,-32);c.stroke();
+  c.lineWidth=3;c.beginPath();c.moveTo(7,-32);c.lineTo(11,-20);c.moveTo(-7,-19);c.lineTo((-7+fxp)/2+5,-9+fyp/2);c.lineTo(fxp,fyp);c.stroke();
+  c.fillStyle="#f1c9a5";c.beginPath();c.arc(10,-38,5,0,6.3);c.fill();
+  c.restore();
+}
+function loop(){if(RT){const dt=st==="run"?Math.min((performance.now()-lastTk)/1000,1.2):0;drawScene(pos+spd*dt)}requestAnimationFrame(loop)}
+loop();
+
+/* GPX import: resample the track every 50 m and turn elevation into gradients */
+function parseGPX(txt){
+  const x=new DOMParser().parseFromString(txt,"application/xml"),pts=[...x.getElementsByTagName("trkpt")];
+  if(pts.length<10)throw new Error("No track points found in that file");
+  const R=6371000,rad=Math.PI/180,d=[0],el=[];let la=0,lo=0;
+  pts.forEach((q,i)=>{
+    const lat=+q.getAttribute("lat"),lon=+q.getAttribute("lon"),e=q.getElementsByTagName("ele")[0];
+    el.push(e?+e.textContent:(el[i-1]||0));
+    if(i){const a=Math.sin((lat-la)*rad/2)**2+Math.cos(la*rad)*Math.cos(lat*rad)*Math.sin((lon-lo)*rad/2)**2;d.push(d[i-1]+2*R*Math.asin(Math.sqrt(a)))}
+    la=lat;lo=lon;
+  });
+  const n=Math.floor(d[d.length-1]/50);if(n<4)throw new Error("That route is too short");
+  const ev=[];let j=0;
+  for(let i=0;i<=n;i++){const t=i*50;while(j<d.length-2&&d[j+1]<t)j++;const f=d[j+1]>d[j]?Math.min(1,Math.max(0,(t-d[j])/(d[j+1]-d[j]))):0;ev.push(el[j]+(el[j+1]-el[j])*f)}
+  const sm=ev.map((_,i)=>{let a=0,k=0;for(let o=-2;o<=2;o++)if(ev[i+o]!==undefined){a+=ev[i+o];k++}return a/k});
+  const out=[];for(let i=0;i<n;i++)out.push([50,Math.max(-20,Math.min(20,Math.round((sm[i+1]-sm[i])/50*1000)/10))]);
+  return out;
+}
+$("bG").onclick=()=>$("gf").click();
+$("gf").onchange=async()=>{
+  const f=$("gf").files[0];$("gf").value="";if(!f)return;
+  try{
+    const segs=parseGPX(await f.text()),km=segs.length*0.05,name=f.name.replace(/\.gpx$/i,"")+" ("+km.toFixed(1)+" km)";
+    RTS[name]=segs;
+    Cloud.saveRoute(name,segs).catch(()=>{});
+    if(![...$("rt").options].some(o=>o.textContent===name)){const o=document.createElement("option");o.textContent=name;$("rt").appendChild(o)}
+    $("rt").value=name;$("err").textContent="";if(st==="idle"||st==="done")loadWk();
+  }catch(e){$("err").textContent="Couldn’t read that GPX file: "+(e.message||e)}
+};
+
+$("kg").onchange=()=>Cloud.setSettings({ftp,weight:+$("kg").value}).catch(()=>{});
+Cloud.init(async()=>{
+  const s=await Cloud.getSettings();if(s.ftp){ftp=s.ftp;$("ftp").value=ftp}if(s.weight)$("kg").value=s.weight;
+  (await Cloud.routes()).forEach(r=>{RTS[r.name]=r.segs;const o=document.createElement("option");o.textContent=r.name;$("rt").appendChild(o)});
+  drawProf();draw();
+});
+loadWk();
+(async()=>{try{if(typeof claude!=="undefined"&&claude.use)dl=await claude.use("downloads")}catch(e){}})();
+</script>
+</body>
+</html>

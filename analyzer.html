@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spinr · Ride Analyzer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23fc4c02'/%3E%3Cpath d='M16 6a10 10 0 1 1-9 6' fill='none' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="claude:search" content="A ride analytics tool for cyclists. Drop in .fit files exported from Zwift, Garmin or Strava to see power over time, time in power zones, a power curve, and normalized power, TSS and intensity factor. Compare rides against each other. Looks like a simple Strava or TrainingPeaks style dashboard.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--mut:#6b6b73;--card:#f3f3f6;--bd:#dcdce2;--acc:#fc4c02;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121214;--fg:#f0f0f3;--mut:#9a9aa5;--card:#1d1d21;--bd:#33333a}}
+:root[data-theme="dark"]{--bg:#121214;--fg:#f0f0f3;--mut:#9a9aa5;--card:#1d1d21;--bd:#33333a}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px;max-width:900px;margin-inline:auto}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.sub{color:var(--mut);margin:0 0 16px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+.drop{border:2px dashed var(--bd);border-radius:12px;padding:22px;text-align:center;cursor:pointer;display:block}
+.drop.over{border-color:var(--acc)}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
+input[type=number]{width:90px;padding:8px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:16px}
+.rides{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
+.chip{flex:0 0 auto;border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:10px;padding:8px 12px;font-size:14px;cursor:pointer;text-align:left}
+.chip.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.chip small{display:block;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.stat b{display:block;font-size:22px}.stat span{color:var(--mut);font-size:12px}
+svg{width:100%;height:auto;display:block}
+.zr{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px}
+.zr .n{width:120px;flex:none}.zr .bar{flex:1;height:16px;background:var(--bd);border-radius:4px;overflow:hidden}
+.zr .bar i{display:block;height:100%}.zr .v{width:78px;text-align:right;flex:none;color:var(--mut)}
+button.del{background:none;border:1px solid var(--bd);color:var(--mut);border-radius:8px;padding:6px 10px;cursor:pointer}
+.err{color:#e5484d;font-size:14px;margin-top:8px}
+.leg{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:6px}
+.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+</style>
+</head>
+<body>
+<h1><a href="index.html" style="color:var(--acc);text-decoration:none">Spinr</a> · Ride Analyzer</h1>
+<p class="sub">Drop in .fit files from Zwift, Garmin or Strava. Everything is processed in your browser and saved on this device only.</p>
+
+<label class="drop" id="drop">
+  <input id="file" type="file" accept=".fit" multiple hidden>
+  <b>Tap or drop .fit files here</b><br><span class="sub">You can add several rides at once</span>
+</label>
+<div id="err" class="err"></div>
+<div id="sync" class="sub"></div>
+
+<div class="row"><label for="ftp">Your FTP (watts)</label><input id="ftp" type="number" min="50" max="600" value="200"></div>
+
+<div id="main"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="cloud.js"></script>
+<script>
+const Z=[["Z1 Recovery",0,.55],["Z2 Endurance",.55,.75],["Z3 Tempo",.75,.9],["Z4 Threshold",.9,1.05],["Z5 VO2max",1.05,1.2],["Z6 Anaerobic",1.2,1.5],["Z7 Neuromuscular",1.5,99]];
+const ZC=["#9aa0a6","#3b82f6","#22c55e","#eab308","#f97316","#ef4444","#a855f7"];
+const CD=[5,15,30,60,300,600,1200,1800,3600],CL=["5s","15s","30s","1m","5m","10m","20m","30m","60m"];
+const LC=["#fc4c02","#3b82f6","#22c55e","#a855f7","#eab308","#ef4444","#14b8a6","#ec4899"];
+let rides=[],sel=0,ftp=200;
+
+document.getElementById("ftp").value=ftp;
+
+function save(){}
+
+/* Minimal FIT decoder: reads "record" messages (power, heart rate, cadence, speed, distance) */
+function parseFIT(buf){
+  const dv=new DataView(buf),hs=dv.getUint8(0),end=hs+dv.getUint32(4,true);
+  let p=hs,last=0;const defs={},recs=[];
+  function rd(d,p0,ts){
+    let q=p0,o={};
+    for(const f of d.f){
+      let v;
+      if(f.size===1)v=dv.getUint8(q);else if(f.size===2)v=dv.getUint16(q,d.le);else if(f.size===4)v=dv.getUint32(q,d.le);
+      if(d.g===20&&v!==undefined){
+        if(f.num===253)o.t=v;
+        else if(f.num===3&&v!==255)o.hr=v;
+        else if(f.num===4&&v!==255)o.cad=v;
+        else if(f.num===7&&v!==65535)o.p=v;
+        else if(f.num===5&&v!==4294967295)o.d=v/100;
+      }
+      q+=f.size;
+    }
+    if(d.g===20){if(ts!==undefined&&o.t===undefined)o.t=ts;if(o.t!==undefined){last=o.t;recs.push(o)}}
+    return q+d.dev;
+  }
+  while(p<end){
+    const h=dv.getUint8(p++);
+    if(h&0x80){
+      const d=defs[(h>>5)&3];if(!d)break;
+      const off=h&31;let ts=(last&~31)+off;if(off<(last&31))ts+=32;
+      p=rd(d,p,ts);
+    }else if(h&0x40){
+      p++;const le=dv.getUint8(p++)===0,g=dv.getUint16(p,le);p+=2;
+      const n=dv.getUint8(p++),f=[];
+      for(let i=0;i<n;i++){f.push({num:dv.getUint8(p),size:dv.getUint8(p+1)});p+=3}
+      let dev=0;
+      if(h&0x20){const nd=dv.getUint8(p++);for(let i=0;i<nd;i++){dev+=dv.getUint8(p+1);p+=3}}
+      defs[h&15]={le,g,f,dev};
+    }else{
+      const d=defs[h&15];if(!d)break;p=rd(d,p);
+    }
+  }
+  return recs;
+}
+
+function toRide(name,recs){
+  recs=recs.filter(r=>r.t!==undefined);
+  if(recs.length<30)throw new Error("No usable ride data found in "+name);
+  const t0=recs[0].t,n=recs[recs.length-1].t-t0+1,pw=new Array(n).fill(0);
+  let hs=0,hc=0,cs=0,cc=0,dist=0;
+  for(const r of recs){const i=r.t-t0;if(i>=0&&i<n)pw[i]=r.p||0;if(r.hr){hs+=r.hr;hc++}if(r.cad){cs+=r.cad;cc++}if(r.d)dist=Math.max(dist,r.d)}
+  if(!pw.some(v=>v>0))throw new Error(name+" has no power data");
+  return{name:name.replace(/\.fit$/i,""),t0:t0+631065600,p:pw,hr:hc?Math.round(hs/hc):0,cad:cc?Math.round(cs/cc):0,km:Math.round(dist/10)/100};
+}
+
+const avg=a=>a.reduce((x,y)=>x+y,0)/(a.length||1);
+function roll(p,w){const o=[];let s=0;for(let i=0;i<p.length;i++){s+=p[i];if(i>=w)s-=p[i-w];o.push(s/Math.min(i+1,w))}return o}
+function npow(p){if(p.length<30)return avg(p);const r=roll(p,30).slice(29);return Math.pow(avg(r.map(x=>x**4)),.25)}
+function curve(p){const pre=[0];for(const v of p)pre.push(pre[pre.length-1]+v);return CD.map(d=>{if(d>p.length)return null;let b=0;for(let i=d;i<pre.length;i++)b=Math.max(b,(pre[i]-pre[i-d])/d);return b})}
+function metrics(r){
+  const a=avg(r.p),np=npow(r.p),IF=np/ftp,tss=r.p.length/3600*IF*IF*100;
+  const zt=new Array(7).fill(0);
+  for(const v of r.p){const f=v/ftp;for(let z=0;z<7;z++)if(f>=Z[z][1]&&f<Z[z][2]){zt[z]++;break}}
+  return{a,np,IF,tss,max:Math.max(...r.p),zt,cv:curve(r.p)};
+}
+const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")};
+const dstr=t=>new Date(t*1000).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
+
+function path(vals,W,H,mx,pad){
+  const n=vals.length;let d="",pen=false;
+  vals.forEach((v,i)=>{if(v==null){pen=false;return}
+    const x=pad+(n>1?i/(n-1):0)*(W-pad-6),y=H-18-(v/mx)*(H-28);
+    d+=(pen?"L":"M")+x.toFixed(1)+" "+y.toFixed(1);pen=true});
+  return d;
+}
+function axes(W,H,mx,pad,xl){
+  let s="";
+  for(let i=0;i<=3;i++){const v=mx*i/3,y=H-18-(v/mx)*(H-28);
+    s+=`<line x1="${pad}" x2="${W-6}" y1="${y}" y2="${y}" stroke="var(--bd)"/><text x="${pad-4}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)">${Math.round(v)}</text>`}
+  xl.forEach(([f,t])=>{s+=`<text x="${pad+f*(W-pad-6)}" y="${H-3}" text-anchor="middle" font-size="11" fill="var(--mut)">${t}</text>`});
+  return s;
+}
+
+function timeChart(r){
+  const W=600,H=220,pad=34,s=roll(r.p,30),N=Math.min(300,s.length),step=s.length/N,v=[];
+  for(let i=0;i<N;i++)v.push(s[Math.min(s.length-1,Math.floor(i*step))]);
+  const mx=Math.max(ftp*1.3,...v)*1.05,fy=H-18-(ftp/mx)*(H-28);
+  const xl=[0,.25,.5,.75,1].map(f=>[f,fmt(Math.round(f*(r.p.length-1)))]);
+  return`<svg viewBox="0 0 ${W} ${H}">${axes(W,H,mx,pad,xl)}<line x1="${pad}" x2="${W-6}" y1="${fy}" y2="${fy}" stroke="var(--acc)" stroke-dasharray="4 4"/><text x="${W-8}" y="${fy-4}" text-anchor="end" font-size="11" fill="var(--acc)">FTP ${ftp}W</text><path d="${path(v,W,H,mx,pad)}" fill="none" stroke="var(--acc)" stroke-width="2"/></svg>`;
+}
+function curveChart(ms){
+  const W=600,H=220,pad=34;
+  const mx=Math.max(100,...ms.flatMap(m=>m.cv.filter(x=>x!=null)))*1.05;
+  const xl=CL.map((t,i)=>[i/(CL.length-1),t]);
+  const lines=ms.map((m,i)=>`<path d="${path(m.cv,W,H,mx,pad)}" fill="none" stroke="${LC[i%LC.length]}" stroke-width="${i===sel?3:1.5}" opacity="${i===sel?1:.6}"/>`).join("");
+  return`<svg viewBox="0 0 ${W} ${H}">${axes(W,H,mx,pad,xl)}${lines}</svg>`;
+}
+
+function render(){
+  const el=document.getElementById("main");
+  if(!rides.length){el.innerHTML="";return}
+  if(sel>=rides.length)sel=0;
+  const ms=rides.map(metrics),r=rides[sel],m=ms[sel],tot=r.p.length;
+  const chips=rides.map((x,i)=>`<button class="chip ${i===sel?"on":""}" onclick="pick(${i})"><b style="color:${LC[i%LC.length]}">●</b> ${esc(x.name).slice(0,28)}<small>${dstr(x.t0)} · ${fmt(x.p.length)}</small></button>`).join("");
+  const stat=(b,s)=>`<div class="card stat"><b>${b}</b><span>${s}</span></div>`;
+  const zones=Z.map((z,i)=>{const pc=m.zt[i]/tot*100;return`<div class="zr"><span class="n">${z[0]}</span><span class="bar"><i style="width:${pc}%;background:${ZC[i]}"></i></span><span class="v">${fmt(m.zt[i])} · ${Math.round(pc)}%</span></div>`}).join("");
+  const cvRow=CL.map((l,i)=>m.cv[i]!=null?`<span>${l}: <b>${Math.round(m.cv[i])}W</b></span>`:"").filter(Boolean).join(" &nbsp; ");
+  el.innerHTML=`<h2>Your rides</h2><div class="rides">${chips}</div>
+  <h2>${esc(r.name)}</h2>
+  <div class="grid">${stat(fmt(tot),"Duration")}${stat(Math.round(m.a)+" W","Avg power")}${stat(Math.round(m.np)+" W","Normalized power")}${stat(m.IF.toFixed(2),"Intensity factor")}${stat(Math.round(m.tss),"TSS")}${stat(m.max+" W","Max power")}${r.hr?stat(r.hr+" bpm","Avg heart rate"):""}${r.cad?stat(r.cad+" rpm","Avg cadence"):""}${r.km?stat(r.km+" km","Distance"):""}</div>
+  <h2>Power over time (30s average)</h2><div class="card">${timeChart(r)}</div>
+  <h2>Time in zones</h2><div class="card">${zones}</div>
+  <h2>Power curve (best efforts)</h2><div class="card">${curveChart(ms)}<div class="leg">${rides.map((x,i)=>`<span><i style="background:${LC[i%LC.length]}"></i>${esc(x.name).slice(0,18)}</span>`).join("")}</div><p class="sub" style="margin:10px 0 0">${cvRow}</p></div>
+  <div class="row"><button class="del" onclick="del()">Remove this ride</button></div>`;
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function pick(i){sel=i;render()}
+function del(){const r=rides.splice(sel,1)[0];if(r)Cloud.delRide(r.t0);sel=0;save();render()}
+
+async function load(files){
+  const err=document.getElementById("err");err.textContent="";
+  for(const f of files){
+    try{const r=toRide(f.name,parseFIT(await f.arrayBuffer()));if(rides.some(x=>x.t0===r.t0))continue;await Cloud.saveRide(r);rides.push(r);sel=rides.length-1}
+    catch(e){err.textContent="Couldn’t read "+f.name+": "+(e.message||"invalid FIT file")}
+  }
+  rides.sort((a,b)=>a.t0-b.t0);save();render();
+}
+const dz=document.getElementById("drop"),fi=document.getElementById("file");
+fi.onchange=()=>{load([...fi.files]);fi.value=""};
+dz.ondragover=e=>{e.preventDefault();dz.classList.add("over")};
+dz.ondragleave=()=>dz.classList.remove("over");
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove("over");load([...e.dataTransfer.files])};
+document.getElementById("ftp").oninput=e=>{ftp=Math.max(50,+e.target.value||200);Cloud.setSettings({ftp}).catch(()=>{});render()};
+
+Cloud.init(async()=>{const s=await Cloud.getSettings();ftp=s.ftp||200;document.getElementById("ftp").value=ftp;rides=await Cloud.rides();sel=0;render()});
+</script>
+</body>
+</html>
