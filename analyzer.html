@@ -197,5 +197,9 @@ document.getElementById("ftp").oninput=e=>{ftp=Math.max(50,+e.target.value||200)
 
 Cloud.init(async()=>{const s=await Cloud.getSettings();ftp=s.ftp||200;document.getElementById("ftp").value=ftp;rides=await Cloud.rides();sel=0;render()});
 </script>
+<script type="module">
+  import { inject } from 'https://cdn.jsdelivr.net/npm/@vercel/analytics@1/dist/index.js';
+  inject();
+</script>
 </body>
 </html>
