@@ -6,9 +6,16 @@ const Cloud=(()=>{
   const el=(h)=>{const d=document.createElement("div");d.innerHTML=h;return d.firstElementChild};
   const ck=r=>{if(r.error)throw r.error;return r.data};
   function bar(){
-    const b=el(`<div style="position:fixed;top:calc(env(safe-area-inset-top,0px) + 6px);right:10px;font:12px system-ui;color:#888;z-index:5">${user.email} · <a href="#" style="color:inherit">Sign out</a></div>`);
-    b.querySelector("a").onclick=async e=>{e.preventDefault();await sb.auth.signOut();location.reload()};
-    document.body.appendChild(b);
+    const p=location.pathname,cur=k=>p.includes(k)?"font-weight:700;color:#fc4c02;":"";
+    const b=el(`<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font:15px system-ui;color:#888;padding:4px 0 14px">
+      <a href="index.html" style="color:inherit">Menu</a>
+      <a href="ride.html" style="color:inherit;${cur("ride")}">Live ride</a>
+      <a href="analyzer.html" style="color:inherit;${cur("analyzer")}">Analyzer</a>
+      <span style="flex:1"></span>
+      <span style="font-size:12px">${user.email}</span>
+      <a href="#" id="so" style="color:inherit">Sign out</a></div>`);
+    b.querySelector("#so").onclick=async e=>{e.preventDefault();await sb.auth.signOut();location.href="index.html"};
+    document.body.prepend(b);
   }
   function form(){
     const o=el(`<div style="position:fixed;inset:0;background:#121214;color:#f0f0f3;display:flex;align-items:center;justify-content:center;z-index:10;font:16px system-ui;padding:16px">
